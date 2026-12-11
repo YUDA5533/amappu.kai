@@ -1,0 +1,1405 @@
+<!DOCTYPE html> 
+<html lang="ja"> 
+<head> 
+<meta charset="UTF-8"> 
+<meta name="viewport" content="width=device-width, initial-scale=1"> 
+<title>水たまり回避ルート — 無料地図版</title> 
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"> 
+<style> 
+  :root { color-scheme: light; } 
+  * { box-sizing: border-box; } 
+  html, body { 
+    height: 100%; 
+    margin: 0; 
+    font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; 
+  } 
+  #map { 
+    height: 100%; 
+    width: 100%; 
+    background: #e9eef1; 
+  } 
+  #panel { 
+    position: absolute; 
+    z-index: 1000; 
+    top: 12px; 
+    left: 60px; 
+    width: min(350px, calc(100vw - 78px)); 
+    max-height: calc(100vh - 24px); 
+    overflow-y: auto; 
+    background: #fff; 
+    border-radius: 14px; 
+    box-shadow: 0 3px 18px rgba(0,0,0,.22); 
+    padding: 14px; 
+    font-size: 13px; 
+    line-height: 1.55; 
+  } 
+  h1 { font-size: 17px; margin: 0 0 3px; } 
+  .subtitle { color: #65717b; font-size: 11px; margin-bottom: 12px; } 
+  .section-title { font-weight: 700; margin: 10px 0 5px; } 
+  .buttons { display: flex; flex-wrap: wrap; gap: 6px; } 
+  button { 
+    border: 1px solid #cbd3da; 
+    border-radius: 8px; 
+    padding: 7px 9px; 
+    background: #f6f8fa; 
+    cursor: pointer; 
+    font: inherit; 
+    color: #1f2933; 
+  } 
+  button:hover { background: #eaf1f7; } 
+  button.active { 
+    background: #1769d2; 
+    color: white; 
+    border-color: #1769d2; 
+  } 
+  button:disabled { opacity: .5; cursor: not-allowed; } 
+  .legend-row { 
+    display: flex; 
+    align-items: center; 
+    gap: 7px; 
+    margin-top: 5px; 
+  } 
+  .swatch { 
+    display: inline-block; 
+    width: 24px; 
+    height: 4px; 
+    border-radius: 3px; 
+    flex: 0 0 auto; 
+  } 
+  #status { 
+    margin-top: 10px; 
+    padding: 9px; 
+    background: #f3f6f8; 
+    border-radius: 8px; 
+    white-space: pre-line; 
+    overflow-wrap: anywhere; 
+  } 
+  #route-info { margin-top: 8px; } 
+  .metric { 
+    display: flex; 
+    justify-content: space-between; 
+    gap: 10px; 
+    padding: 4px 0; 
+    border-bottom: 1px solid #edf0f2; 
+  } 
+  .metric:last-child { border-bottom: 0; } 
+  .muted { color: #687681; font-size: 11px; } 
+  .warning { color: #8a4b00; } 
+  .puddle-count { font-weight: 700; } 
+ 
+  @media (max-width: 560px) { 
+    #panel { 
+      top: 8px; 
+      left: 48px; 
+      width: calc(100vw - 58px); 
+      padding: 11px; 
+      max-height: 58vh; 
+    } 
+    h1 { font-size: 15px; } 
+  } 
+</style> 
+</head> 
+ 
+<body> 
+ 
+<div id="panel"> 
+  <h1>
+💧
+ 水たまり回避ルート</h1> 
+  <div class="subtitle">無料地図版 · Leaflet + OpenStreetMap道路データ</div> 
+ 
+  <div class="section-title">① 操作モード（徒歩）</div> 
+  <div class="buttons"> 
+    <button id="mode-start" class="active">出発地を設定</button> 
+    <button id="mode-end">目的地を設定</button> 
+    <button id="mode-puddle">水たまりを追加</button> 
+  </div> 
+ 
+  <div class="buttons" style="margin-top:6px"> 
+    <button id="clear-puddles">水たまりを全消去</button> 
+    <button id="reset-all">最初から</button> 
+    <button id="locate">現在地へ</button> 
+  </div> 
+ 
+  <div class="section-title">② ルートの見方</div> 
+ 
+  <div class="legend-row"> 
+    <span class="swatch" style="background:#2e9e5b;height:5px"></span> 
+    通常ルート（道路距離が短い経路） 
+  </div> 
+ 
+  <div class="legend-row"> 
+    <span class="swatch" style="background:#1769d2;height:5px"></span> 
+    回避ルート（水たまりの近くを避ける経路） 
+  </div> 
+ 
+  <div class="legend-row"> 
+    <span class="swatch" 
+style="background:#1769d2;height:12px;width:12px;border-radius:50%;border:2px solid 
+#fff"></span> 
+    水たまり（影響半径 15 m） 
+  </div> 
+ 
+  <div id="route-info"> 
+    <div class="metric"> 
+      <span>通常ルート</span> 
+      <strong id="normal-distance">—</strong> 
+    </div> 
+    <div class="metric"> 
+      <span>回避ルート</span> 
+      <strong id="avoid-distance">—</strong> 
+    </div> 
+    <div class="metric"> 
+      <span>登録した水たまり</span> 
+      <strong id="puddle-count">0か所</strong> 
+    </div> 
+  </div> 
+ 
+  <div id="status"> 
+    地図をクリックして出発地を設定してください。 
+  </div> 
+ 
+  <p class="muted"> 
+    道路データの取得には通信が必要です。 
+    混雑時は計算に時間がかかったり、 
+    データ提供元の制限で失敗したりする場合があります。 
+  </p> 
+ 
+  <p class="muted"> 
+    地図データ © 国土地理院 / OpenStreetMap contributors 
+  </p> 
+</div> 
+ 
+<div id="map"></div> 
+ 
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script> 
+ 
+<script> 
+(() => { 
+  "use strict"; 
+ 
+  // ----- 設定 ----- 
+ 
+  const PUDDLE_RADIUS_M = 15; 
+  const PENALTY_M = 500; 
+  const MAX_DISTANCE_M = 2500; 
+  const FETCH_TIMEOUT_MS = 25000; 
+ 
+  let startMarker = null; 
+  let endMarker = null; 
+  let startPoint = null; 
+  let endPoint = null; 
+ 
+  let puddles = []; 
+ 
+  let normalLine = null; 
+  let avoidLine = null; 
+ 
+  let mode = "start"; 
+  let requestToken = 0; 
+  let graph = null; 
+  let computing = false; 
+ 
+  const $ = id => document.getElementById(id); 
+ 
+  const statusEl = $("status"); 
+ 
+  const setStatus = message => { 
+    statusEl.textContent = message; 
+  }; 
+ 
+  // ----- 地図の設定 ----- 
+ 
+  const map = L.map("map").setView([36.5613, 136.6562], 15); 
+ 
+  const gsiTiles = L.tileLayer( 
+    "https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png", 
+    { 
+      attribution: 
+        '<a href="https://maps.gsi.go.jp/development/ichiran.html">国土地理院</a>', 
+      maxZoom: 18, 
+      crossOrigin: true 
+    } 
+  ); 
+ 
+  const osmTiles = L.tileLayer( 
+    "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", 
+    { 
+      attribution: 
+        '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap 
+contributors</a>', 
+      maxZoom: 19, 
+      crossOrigin: true 
+    } 
+  ); 
+ 
+  let fallbackStarted = false; 
+  let tileErrors = 0; 
+ 
+  gsiTiles.on("tileerror", () => { 
+    tileErrors++; 
+ 
+    if (!fallbackStarted && tileErrors >= 3) { 
+      fallbackStarted = true; 
+ 
+      map.removeLayer(gsiTiles); 
+      osmTiles.addTo(map); 
+ 
+      setStatus( 
+        "国土地理院の地図を読み込めなかったため、OpenStreetMapの地図に切り替えました。" 
+      ); 
+    } 
+  }); 
+ 
+  gsiTiles.addTo(map); 
+ 
+  map.attributionControl.addAttribution( 
+    '道路データ © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap 
+contributors</a>' 
+  ); 
+ 
+  osmTiles.on("tileerror", () => { 
+    setStatus( 
+      "地図タイルを読み込めません。プレビュー環境では外部地図が制限されることがあります。" 
+    ); 
+  }); 
+ 
+  // ----- 操作モード ----- 
+ 
+  function setMode(nextMode) { 
+    mode = nextMode; 
+ 
+    ["start", "end", "puddle"].forEach(name => { 
+      $("mode-" + name).classList.toggle( 
+        "active", 
+        name === mode 
+      ); 
+    }); 
+ 
+    const messages = { 
+      start: "地図をクリックして出発地を設定してください。", 
+      end: "地図をクリックして目的地を設定してください。", 
+      puddle: 
+        "地図をクリックして水たまりを追加してください。既存の水たまりをクリックすると削除できま
+す。" 
+    }; 
+ 
+    setStatus(messages[mode]); 
+  } 
+ 
+  // ----- ルート表示の削除 ----- 
+ 
+  function removeRouteLines() { 
+    if (normalLine) { 
+      map.removeLayer(normalLine); 
+      normalLine = null; 
+    } 
+ 
+    if (avoidLine) { 
+      map.removeLayer(avoidLine); 
+      avoidLine = null; 
+    } 
+ 
+    $("normal-distance").textContent = "—"; 
+    $("avoid-distance").textContent = "—"; 
+  } 
+ 
+  // ----- 水たまりの削除 ----- 
+ 
+  function clearPuddles() { 
+    puddles.forEach(p => { 
+      map.removeLayer(p.marker); 
+      map.removeLayer(p.circle); 
+    }); 
+ 
+    puddles = []; 
+ 
+    updatePuddleCount(); 
+    computeRoutes(); 
+  } 
+ 
+  // ----- 水たまり数の更新 ----- 
+ 
+  function updatePuddleCount() { 
+    $("puddle-count").textContent = 
+      puddles.length + "か所"; 
+  } 
+ 
+  // ----- 水たまりの追加 ----- 
+ 
+  function addPuddle(latlng) { 
+ 
+    const existingIndex = puddles.findIndex(p => 
+      map.distance( 
+        latlng, 
+        L.latLng(p.lat, p.lng) 
+      ) < PUDDLE_RADIUS_M 
+    ); 
+ 
+    if (existingIndex !== -1) { 
+      const p = puddles[existingIndex]; 
+ 
+      map.removeLayer(p.marker); 
+      map.removeLayer(p.circle); 
+ 
+      puddles.splice(existingIndex, 1); 
+ 
+      updatePuddleCount(); 
+ 
+      setStatus( 
+        "水たまりを1か所削除しました。ルートを再計算します。" 
+      ); 
+ 
+      computeRoutes(); 
+      return; 
+    } 
+ 
+    const circle = L.circle(latlng, { 
+      radius: PUDDLE_RADIUS_M, 
+      color: "#1769d2", 
+      weight: 1.5, 
+      fillColor: "#3c8df0", 
+      fillOpacity: 0.28, 
+      bubblingMouseEvents: false 
+    }).addTo(map); 
+ 
+    const marker = L.circleMarker(latlng, { 
+      radius: 5, 
+      color: "#fff", 
+      weight: 2, 
+      fillColor: "#1769d2", 
+      fillOpacity: 1, 
+      bubblingMouseEvents: false 
+    }).addTo(map); 
+ 
+    marker.bindTooltip("水たまり（クリックで削除）"); 
+ 
+    circle.on("click", e => { 
+      L.DomEvent.stop(e); 
+      addPuddle(e.latlng); 
+    }); 
+ 
+    marker.on("click", e => { 
+      L.DomEvent.stop(e); 
+      addPuddle(e.latlng); 
+    }); 
+ 
+    puddles.push({ 
+      lat: latlng.lat, 
+      lng: latlng.lng, 
+      marker, 
+      circle 
+    }); 
+ 
+    updatePuddleCount(); 
+ 
+    setStatus( 
+      "水たまりを追加しました。ルートを再計算します。" 
+    ); 
+ 
+    computeRoutes(); 
+  } 
+ 
+  // ----- 地図クリックの処理 ----- 
+ 
+  map.on("click", e => { 
+ 
+    if (mode === "start") { 
+ 
+      if (startMarker) { 
+        map.removeLayer(startMarker); 
+      } 
+ 
+      startPoint = { 
+        lat: e.latlng.lat, 
+        lng: e.latlng.lng 
+      }; 
+ 
+      startMarker = L.marker(e.latlng) 
+        .addTo(map) 
+        .bindTooltip( 
+          "出発地", 
+          { permanent: true, direction: "top" } 
+        ); 
+ 
+      setStatus( 
+        "出発地を設定しました。目的地を設定してください。" 
+      ); 
+ 
+    } else if (mode === "end") { 
+ 
+      if (endMarker) { 
+        map.removeLayer(endMarker); 
+      } 
+ 
+      endPoint = { 
+        lat: e.latlng.lat, 
+        lng: e.latlng.lng 
+      }; 
+ 
+      endMarker = L.marker(e.latlng) 
+        .addTo(map) 
+        .bindTooltip( 
+          "目的地", 
+          { permanent: true, direction: "top" } 
+        ); 
+ 
+      setStatus("目的地を設定しました。"); 
+ 
+    } else { 
+ 
+      addPuddle(e.latlng); 
+      return; 
+    } 
+ 
+    computeRoutes(); 
+  }); 
+ 
+  // ----- ボタンの設定 ----- 
+ 
+  $("mode-start").addEventListener( 
+    "click", 
+    () => setMode("start") 
+  ); 
+ 
+  $("mode-end").addEventListener( 
+    "click", 
+    () => setMode("end") 
+  ); 
+ 
+  $("mode-puddle").addEventListener( 
+    "click", 
+    () => setMode("puddle") 
+  ); 
+ 
+  $("clear-puddles").addEventListener("click", () => { 
+ 
+    if (puddles.length === 0) { 
+      setStatus("削除する水たまりはありません。"); 
+      return; 
+    } 
+ 
+    clearPuddles(); 
+ 
+    setStatus("すべての水たまりを削除しました。"); 
+  }); 
+ 
+  $("reset-all").addEventListener("click", () => { 
+ 
+    requestToken++; 
+ 
+    if (startMarker) map.removeLayer(startMarker); 
+    if (endMarker) map.removeLayer(endMarker); 
+ 
+    startMarker = endMarker = null; 
+    startPoint = endPoint = null; 
+ 
+    clearPuddles(); 
+    removeRouteLines(); 
+ 
+    graph = null; 
+ 
+    setMode("start"); 
+ 
+    setStatus( 
+      "リセットしました。地図をクリックして出発地を設定してください。" 
+    ); 
+  }); 
+ 
+  // ----- 現在地の取得 ----- 
+ 
+  $("locate").addEventListener("click", () => { 
+ 
+    if (!navigator.geolocation) { 
+      setStatus( 
+        "このブラウザでは現在地機能を利用できません。" 
+      ); 
+      return; 
+    } 
+ 
+    setStatus("現在地を取得しています…"); 
+ 
+    navigator.geolocation.getCurrentPosition( 
+      pos => { 
+ 
+        const ll = { 
+          lat: pos.coords.latitude, 
+          lng: pos.coords.longitude 
+        }; 
+ 
+        map.setView([ll.lat, ll.lng], 17); 
+ 
+        if (mode === "end") { 
+ 
+          if (endMarker) map.removeLayer(endMarker); 
+ 
+          endPoint = ll; 
+ 
+          endMarker = L.marker(ll) 
+            .addTo(map) 
+            .bindTooltip( 
+              "目的地", 
+              { permanent: true, direction: "top" } 
+            ); 
+ 
+        } else { 
+ 
+          if (startMarker) map.removeLayer(startMarker); 
+ 
+          startPoint = ll; 
+ 
+          startMarker = L.marker(ll) 
+            .addTo(map) 
+            .bindTooltip( 
+              "出発地", 
+              { permanent: true, direction: "top" } 
+            ); 
+ 
+          setMode("end"); 
+        } 
+ 
+        setStatus("現在地を設定しました。"); 
+ 
+        computeRoutes(); 
+      }, 
+ 
+      err => { 
+ 
+        const reason = 
+          err.code === 1 
+            ? "位置情報の利用が許可されていません。" 
+            : err.code === 2 
+              ? "現在地を取得できませんでした。" 
+              : "位置情報の取得がタイムアウトしました。"; 
+ 
+        setStatus( 
+          reason + " ブラウザの位置情報設定を確認してください。" 
+        ); 
+      }, 
+ 
+      { 
+        enableHighAccuracy: true, 
+        timeout: 12000, 
+        maximumAge: 30000 
+      } 
+    ); 
+  }); 
+ 
+  // ----- 距離の計算 ----- 
+ 
+  function haversine(a, b) { 
+ 
+    const R = 6371000; 
+    const rad = Math.PI / 180; 
+ 
+    const dLat = (b.lat - a.lat) * rad; 
+    const dLng = (b.lng - a.lng) * rad; 
+ 
+    const s = 
+      Math.sin(dLat / 2) ** 2 + 
+      Math.cos(a.lat * rad) * 
+      Math.cos(b.lat * rad) * 
+      Math.sin(dLng / 2) ** 2; 
+ 
+    return 2 * R * Math.asin(Math.sqrt(s)); 
+  } 
+ 
+  // ----- 点と線の距離 ----- 
+ 
+  function pointSegmentDistanceMeters(p, a, b) { 
+ 
+    const lat0 = p.lat * Math.PI / 180; 
+ 
+    const scaleX = 111320 * Math.cos(lat0); 
+    const scaleY = 110540; 
+ 
+    const ax = (a.lng - p.lng) * scaleX; 
+    const ay = (a.lat - p.lat) * scaleY; 
+ 
+    const bx = (b.lng - p.lng) * scaleX; 
+    const by = (b.lat - p.lat) * scaleY; 
+ 
+    const dx = bx - ax; 
+    const dy = by - ay; 
+ 
+    const denom = dx * dx + dy * dy; 
+ 
+    const t = 
+      denom === 0 
+        ? 0 
+        : Math.max( 
+            0, 
+            Math.min( 
+              1, 
+              -(ax * dx + ay * dy) / denom 
+            ) 
+          ); 
+ 
+    return Math.hypot( 
+      ax + t * dx, 
+      ay + t * dy 
+    ); 
+  } 
+ 
+  // ----- 水たまりの影響を計算 ----- 
+ 
+  function edgePenalty(a, b) { 
+ 
+    for (const p of puddles) { 
+ 
+      const d = pointSegmentDistanceMeters(p, a, b); 
+ 
+      if (d <= PUDDLE_RADIUS_M) { 
+        return PENALTY_M; 
+      } 
+    } 
+ 
+    return 0; 
+  } 
+ 
+  // ----- 道路データからグラフを作る ----- 
+ 
+  function makeGraph(osmData) { 
+ 
+    const nodes = new Map(); 
+    const edges = new Map(); 
+ 
+    const addNode = (id, lat, lon) => { 
+ 
+      if (!nodes.has(String(id))) { 
+        nodes.set(String(id), { 
+          id: String(id), 
+          lat, 
+          lng: lon 
+        }); 
+      } 
+ 
+      if (!edges.has(String(id))) { 
+        edges.set(String(id), []); 
+      } 
+    }; 
+ 
+    for (const el of osmData.elements) { 
+ 
+      if (el.type === "node") { 
+        addNode(el.id, el.lat, el.lon); 
+      } 
+    } 
+ 
+    for (const el of osmData.elements) { 
+ 
+      if ( 
+        el.type !== "way" || 
+        !el.nodes || 
+        !el.tags 
+      ) { 
+        continue; 
+      } 
+ 
+      if ( 
+        !el.tags.highway || 
+        ( 
+          el.tags.highway === "footway" && 
+          el.tags.access === "no" 
+        ) 
+      ) { 
+        continue; 
+      } 
+ 
+      const isOneWay = 
+        el.tags.oneway === "yes" || 
+        el.tags.junction === "roundabout"; 
+ 
+      const nodeIds = el.nodes.map(String); 
+ 
+      for (let i = 0; i < nodeIds.length - 1; i++) { 
+ 
+        const aId = nodeIds[i]; 
+        const bId = nodeIds[i + 1]; 
+ 
+        const a = nodes.get(aId); 
+        const b = nodes.get(bId); 
+ 
+        if (!a || !b) continue; 
+ 
+        const distance = haversine(a, b); 
+ 
+        if ( 
+          !Number.isFinite(distance) || 
+          distance <= 0 
+        ) { 
+          continue; 
+        } 
+ 
+        edges.get(aId).push({ 
+          to: bId, 
+          distance 
+        }); 
+ 
+        if (!isOneWay) { 
+          edges.get(bId).push({ 
+            to: aId, 
+            distance 
+          }); 
+        } 
+      } 
+    } 
+ 
+    return { nodes, edges }; 
+  } 
+ 
+  // ----- 最も近い道路を探す ----- 
+ 
+  function nearestNode(point, nodes) { 
+ 
+    let best = null; 
+    let bestD = Infinity; 
+ 
+    for (const node of nodes.values()) { 
+ 
+      const d = haversine(point, node); 
+ 
+      if (d < bestD) { 
+        bestD = d; 
+        best = node; 
+      } 
+    } 
+ 
+    return best 
+      ? { node: best, distance: bestD } 
+      : null; 
+  } 
+ 
+  // ----- 優先度付きキュー ----- 
+ 
+  class MinHeap { 
+ 
+    constructor() { 
+      this.a = []; 
+    } 
+ 
+    push(item) { 
+ 
+      const a = this.a; 
+ 
+      a.push(item); 
+ 
+      let i = a.length - 1; 
+ 
+      while (i > 0) { 
+ 
+        const p = (i - 1) >> 1; 
+ 
+        if (a[p].priority <= item.priority) { 
+          break; 
+        } 
+ 
+        a[i] = a[p]; 
+        i = p; 
+      } 
+ 
+      a[i] = item; 
+    } 
+ 
+    pop() { 
+ 
+      const a = this.a; 
+ 
+      if (!a.length) return null; 
+ 
+      const top = a[0]; 
+      const last = a.pop(); 
+ 
+      if (a.length) { 
+ 
+        let i = 0; 
+ 
+        while (true) { 
+ 
+          let c = i * 2 + 1; 
+ 
+          if (c >= a.length) break; 
+ 
+          if ( 
+            c + 1 < a.length && 
+            a[c + 1].priority < a[c].priority 
+          ) { 
+            c++; 
+          } 
+ 
+          if (a[c].priority >= last.priority) { 
+            break; 
+          } 
+ 
+          a[i] = a[c]; 
+          i = c; 
+        } 
+ 
+        a[i] = last; 
+      } 
+ 
+      return top; 
+    } 
+ 
+    get size() { 
+      return this.a.length; 
+    } 
+  } 
+ 
+  // ----- ダイクストラ法 ----- 
+ 
+  function dijkstra(g, sourceId, targetId, avoid) { 
+ 
+    const dist = new Map([[sourceId, 0]]); 
+    const prev = new Map(); 
+ 
+    const heap = new MinHeap(); 
+ 
+    heap.push({ 
+      id: sourceId, 
+      priority: 0 
+    }); 
+ 
+    while (heap.size) { 
+ 
+      const current = heap.pop(); 
+ 
+      if ( 
+        current.priority !== dist.get(current.id) 
+      ) { 
+        continue; 
+      } 
+ 
+      if (current.id === targetId) { 
+        break; 
+      } 
+ 
+      const from = g.nodes.get(current.id); 
+ 
+      for ( 
+        const edge of (g.edges.get(current.id) || []) 
+      ) { 
+ 
+        const to = g.nodes.get(edge.to); 
+ 
+        const cost = 
+          edge.distance + 
+          (avoid ? edgePenalty(from, to) : 0); 
+ 
+        const next = current.priority + cost; 
+ 
+        if ( 
+          next < (dist.get(edge.to) ?? Infinity) 
+        ) { 
+ 
+          dist.set(edge.to, next); 
+          prev.set(edge.to, current.id); 
+ 
+          heap.push({ 
+            id: edge.to, 
+            priority: next 
+          }); 
+        } 
+      } 
+    } 
+ 
+    if (!dist.has(targetId)) { 
+      return null; 
+    } 
+ 
+    const path = []; 
+ 
+    let id = targetId; 
+ 
+    while (id !== undefined) { 
+ 
+      path.push(g.nodes.get(id)); 
+ 
+      if (id === sourceId) { 
+        break; 
+      } 
+ 
+      id = prev.get(id); 
+    } 
+ 
+    if (path[path.length - 1]?.id !== sourceId) { 
+      return null; 
+    } 
+ 
+    path.reverse(); 
+ 
+    let realDistance = 0; 
+ 
+    for (let i = 0; i < path.length - 1; i++) { 
+ 
+      realDistance += haversine( 
+        path[i], 
+        path[i + 1] 
+      ); 
+    } 
+ 
+    return { 
+      path, 
+      distance: realDistance, 
+      cost: dist.get(targetId) 
+    }; 
+  } 
+ 
+  // ----- 道路データを取得 ----- 
+ 
+  async function fetchRoadData(bounds) { 
+ 
+    const bbox = 
+      ` {bounds.getWest()},` + 𝑏𝑜𝑢𝑛𝑑𝑠.𝑔𝑒𝑡𝑆𝑜𝑢𝑡ℎ(),
+      ` {bounds.getEast()}`; 𝑏𝑜𝑢𝑛𝑑𝑠.𝑔𝑒𝑡𝑁𝑜𝑟𝑡ℎ(),
+ 
+    const query = 
+      `[out:json][timeout:25];` + 
+      
+`(way["highway"~"^(footway|path|pedestrian|steps|residential|living_street|service|unclassifie
+d|tertiary|tertiary_link|secondary|secondary_link|primary|primary_link|track|cycleway)"](
+{bbox});>;);out body;`; 
+ 
+    const endpoints = [ 
+ 
+      { 
+        url: "https://overpass-api.de/api/interpreter", 
+        method: "GET" 
+      }, 
+ 
+      { 
+        url: "https://overpass.private.coffee/api/interpreter", 
+        method: "GET" 
+      }, 
+ 
+      { 
+        url: "https://maps.mail.ru/osm/tools/overpass/api/interpreter", 
+        method: "GET" 
+      }, 
+ 
+      { 
+        url: "https://overpass-api.de/api/interpreter", 
+        method: "POST" 
+      }, 
+ 
+      { 
+        url: "https://overpass.private.coffee/api/interpreter", 
+        method: "POST" 
+      }, 
+ 
+      { 
+        url: "https://maps.mail.ru/osm/tools/overpass/api/interpreter", 
+        method: "POST" 
+      } 
+    ]; 
+ 
+    let lastError = null; 
+    const failures = []; 
+ 
+    for (const item of endpoints) { 
+ 
+      const controller = new AbortController(); 
+ 
+      const timer = setTimeout( 
+        () => controller.abort(), 
+        FETCH_TIMEOUT_MS 
+      ); 
+ 
+      try { 
+ 
+        const options = { 
+          method: item.method, 
+          signal: controller.signal 
+        }; 
+ 
+        let url = item.url; 
+ 
+        if (item.method === "GET") { 
+ 
+          url += "?data=" + encodeURIComponent(query); 
+ 
+        } else { 
+ 
+          options.headers = { 
+            "Content-Type": 
+              "application/x-www-form-urlencoded;charset=UTF-8" 
+          }; 
+ 
+          options.body = 
+            "data=" + encodeURIComponent(query); 
+        } 
+ 
+        const response = await fetch(url, options); 
+ 
+        if (!response.ok) { 
+          throw new Error( 
+            `道路データ取得エラー（HTTP ${response.status}）` 
+          ); 
+        } 
+ 
+        const data = await response.json(); 
+ 
+        if ( 
+          !data.elements || 
+          !data.elements.length 
+        ) { 
+          throw new Error( 
+            "この範囲の道路データが見つかりませんでした。" 
+          ); 
+        } 
+ 
+        return data; 
+ 
+      } catch (err) { 
+ 
+        lastError = err; 
+ 
+        failures.push( 
+          ` {item.method}): ` + 𝑛𝑒𝑤𝑈𝑅𝐿(𝑖𝑡𝑒𝑚.𝑢𝑟𝑙).ℎ𝑜𝑠𝑡𝑛𝑎𝑚𝑒(
+          `${err.name === "AbortError" 
+            ? "タイムアウト" 
+            : (err.message || "通信エラー")}` 
+        ); 
+ 
+      } finally { 
+ 
+        clearTimeout(timer); 
+      } 
+    } 
+ 
+    const details = 
+      lastError?.name === "AbortError" 
+        ? "道路データの取得がタイムアウトしました。" 
+        : "道路データの取得先すべてに接続できませんでした。"; 
+ 
+    throw new Error( 
+      details + 
+      "\n通信環境や提供サーバーの混雑が原因の可能性があります。" + 
+      "少し待ってから再試行してください。" + 
+      "\n確認した取得先: " + 
+      failures.join(" / ") 
+    ); 
+  } 
+ 
+  // ----- 距離表示 ----- 
+ 
+  function formatDistance(meters) { 
+ 
+    if (!Number.isFinite(meters)) { 
+      return "—"; 
+    } 
+ 
+    return meters >= 1000 
+      ? (meters / 1000).toFixed(2) + " km" 
+      : Math.round(meters) + " m"; 
+  } 
+ 
+  // ----- ルート計算 ----- 
+ 
+  async function computeRoutes() { 
+ 
+    const myToken = ++requestToken; 
+ 
+    removeRouteLines(); 
+ 
+    if (!startPoint || !endPoint) { 
+ 
+      if (startPoint && !endPoint) { 
+        setStatus( 
+          "出発地を設定しました。次に「目的地を設定」を押して地図をクリックしてください。" 
+        ); 
+      } else if (!startPoint && endPoint) { 
+        setStatus( 
+          "目的地を設定しました。次に出発地を設定してください。" 
+        ); 
+      } 
+ 
+      return; 
+    } 
+ 
+    const straightDistance = 
+      haversine(startPoint, endPoint); 
+ 
+    if (straightDistance > MAX_DISTANCE_M) { 
+ 
+      setStatus( 
+        `出発地と目的地の直線距離が上限（${(MAX_DISTANCE_M / 1000).toFixed(1)} km）を超
+えています。\n近い場所を選んでください。` 
+      ); 
+ 
+      return; 
+    } 
+ 
+    computing = true; 
+ 
+    setStatus( 
+      "道路データを取得しています…\n初回は少し時間がかかる場合があります。" 
+    ); 
+ 
+    try { 
+ 
+      const bounds = L.latLngBounds( 
+        [startPoint.lat, startPoint.lng], 
+        [endPoint.lat, endPoint.lng] 
+      ).pad(0.25); 
+ 
+      const roadData = await fetchRoadData(bounds); 
+ 
+      if (myToken !== requestToken) return; 
+ 
+      setStatus( 
+        "道路ネットワークを作成してルートを計算しています…" 
+      ); 
+ 
+      const g = makeGraph(roadData); 
+ 
+      if (!g.nodes.size) { 
+        throw new Error( 
+          "道路ネットワークを作成できませんでした。" 
+        ); 
+      } 
+ 
+      const s = nearestNode(startPoint, g.nodes); 
+      const t = nearestNode(endPoint, g.nodes); 
+ 
+      if (!s || !t) { 
+        throw new Error( 
+          "出発地または目的地に近い道路が見つかりませんでした。" 
+        ); 
+      } 
+ 
+      if (s.distance > 180 || t.distance > 180) { 
+        throw new Error( 
+          "出発地または目的地の近くに道路がありません。\n道路に近い場所を選び直してくださ
+い。" 
+        ); 
+      } 
+ 
+      const normal = dijkstra( 
+        g, 
+        s.node.id, 
+        t.node.id, 
+        false 
+      ); 
+ 
+      const avoid = dijkstra( 
+        g, 
+        s.node.id, 
+        t.node.id, 
+        true 
+      ); 
+ 
+      if (myToken !== requestToken) return; 
+ 
+      if (!normal) { 
+        throw new Error( 
+          "道路がつながっていないため、通常ルートを見つけられませんでした。" 
+        ); 
+      } 
+ 
+      normalLine = L.polyline( 
+        [ 
+          startPoint, 
+          ...normal.path.map(n => [n.lat, n.lng]), 
+          endPoint 
+        ], 
+        { 
+          color: "#2e9e5b", 
+          weight: 5, 
+          opacity: .85 
+        } 
+      ).addTo(map); 
+ 
+      $("normal-distance").textContent = 
+        formatDistance( 
+          normal.distance + s.distance + t.distance 
+        ); 
+ 
+      if (avoid) { 
+ 
+        avoidLine = L.polyline( 
+          [ 
+            startPoint, 
+            ...avoid.path.map(n => [n.lat, n.lng]), 
+            endPoint 
+          ], 
+          { 
+            color: "#1769d2", 
+            weight: 5, 
+            opacity: .9 
+          } 
+        ).addTo(map); 
+ 
+        $("avoid-distance").textContent = 
+          formatDistance( 
+            avoid.distance + s.distance + t.distance 
+          ); 
+ 
+      } else { 
+ 
+        $("avoid-distance").textContent = 
+          "見つかりません"; 
+      } 
+ 
+      const totalBounds = 
+        L.latLngBounds([startPoint, endPoint]); 
+ 
+      if (normal.path.length) { 
+        normal.path.forEach(n => 
+          totalBounds.extend([n.lat, n.lng]) 
+        ); 
+      } 
+ 
+      if (avoid && avoid.path.length) { 
+        avoid.path.forEach(n => 
+          totalBounds.extend([n.lat, n.lng]) 
+        ); 
+      } 
+ 
+      map.fitBounds( 
+        totalBounds.pad(0.12), 
+        { maxZoom: 17 } 
+      ); 
+ 
+      const extra = avoid 
+        ? Math.max(0, avoid.distance - normal.distance) 
+        : 0; 
+ 
+      setStatus( 
+        `ルートを計算しました。\n` + 
+        `通常ルート：道路距離が短い経路\n` + 
+        `回避ルート：水たまりから半径${PUDDLE_RADIUS_M}m以内の道路に追加コストを設定
+\n` + 
+        `回避ルートの距離増加：約${formatDistance(extra)}\n` + 
+        `※登録された水たまり位置に基づく参考ルートです。` 
+      ); 
+ 
+    } catch (err) { 
+ 
+      if (myToken !== requestToken) return; 
+ 
+      // ----- 簡易ルート検索への切り替え ----- 
+ 
+      try { 
+ 
+        setStatus( 
+          "道路データの取得に失敗したため、簡易ルート検索に切り替えています…" 
+        ); 
+ 
+        const coords = 
+          ` {startPoint.lat};` + 𝑠𝑡𝑎𝑟𝑡𝑃𝑜𝑖𝑛𝑡.𝑙𝑛𝑔,
+          ` {endPoint.lat}`; 𝑒𝑛𝑑𝑃𝑜𝑖𝑛𝑡.𝑙𝑛𝑔,
+ 
+        const url = 
+          `https://router.project-osrm.org/route/v1/driving/${coords}` + 
+          `?overview=full&geometries=geojson&alternatives=true&steps=false`; 
+ 
+        const response = await fetch(url, { 
+          signal: AbortSignal.timeout(20000) 
+        }); 
+ 
+        if (!response.ok) { 
+          throw new Error( 
+            `簡易ルートAPI HTTP ${response.status}` 
+          ); 
+        } 
+ 
+        const result = await response.json(); 
+ 
+        if (myToken !== requestToken) return; 
+ 
+        if ( 
+          result.code !== "Ok" || 
+          !result.routes?.length 
+        ) { 
+          throw new Error( 
+            "簡易ルートが見つかりませんでした。" 
+          ); 
+        } 
+ 
+        const routes = result.routes; 
+ 
+        const toLatLngs = route => 
+          route.geometry.coordinates.map( 
+            ([lng, lat]) => [lat, lng] 
+          ); 
+ 
+        const routeA = routes[0]; 
+ 
+        const routeB = 
+          routes.find((r, i) => 
+            i > 0 && 
+            JSON.stringify(r.geometry.coordinates) !== 
+            JSON.stringify(routeA.geometry.coordinates) 
+          ) || routeA; 
+ 
+        normalLine = L.polyline( 
+          toLatLngs(routeA), 
+          { 
+            color: "#2e9e5b", 
+            weight: 5, 
+            opacity: .85 
+          } 
+        ).addTo(map); 
+ 
+        avoidLine = L.polyline( 
+          toLatLngs(routeB), 
+          { 
+            color: "#1769d2", 
+            weight: 5, 
+            opacity: .9, 
+            dashArray: routeB === routeA ? "8 8" : null 
+          } 
+        ).addTo(map); 
+ 
+        $("normal-distance").textContent = 
+          formatDistance(routeA.distance); 
+ 
+        $("avoid-distance").textContent = 
+          formatDistance(routeB.distance); 
+ 
+        map.fitBounds( 
+          L.featureGroup([ 
+            normalLine, 
+            avoidLine 
+          ]).getBounds().pad(0.12), 
+          { maxZoom: 17 } 
+        ); 
+ 
+        setStatus( 
+          "簡易ルートを表示しました。\n" + 
+          "※道路データ取得先が使えなかったため代替APIを利用しています。" + 
+          "青い線は別ルートが取得できた場合のみ別経路ですが、水たまりを避ける計算ではあり
+ません。" + 
+          "水たまり回避を使うには、時間をおいて再試行してください。" 
+        ); 
+ 
+      } catch (fallbackErr) { 
+ 
+        if (myToken !== requestToken) return; 
+ 
+        const message = 
+          err && err.name === "AbortError" 
+            ? "道路データ取得がタイムアウトしました。" 
+            : (err?.message || "道路データの取得に失敗しました。"); 
+ 
+        setStatus( 
+          message + 
+          "\n簡易ルート検索も失敗しました: " + 
+          (fallbackErr?.message || "通信エラー") + 
+          "\n\nネット接続を確認して再度お試しください。" 
+        ); 
+      } 
+ 
+} finally { 
+if (myToken === requestToken) { 
+computing = false; 
+} 
+} 
+} 
+// ----- 初期設定 ----- 
+setMode("start"); 
+})(); 
+</script> 
+</body> 
+</html> 
